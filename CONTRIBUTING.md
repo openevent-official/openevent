@@ -26,7 +26,7 @@ CTest reports failure if it finds no tests.
 to install the freshly built wheel and test dependencies, then runs the server tests
 with the same Python. Running `make test test-runtime` builds the server once for both test suites.
 Server test data and logs stay under `build/`.
-See the [SDK README](openevent-sdk/README.md#build-and-test) for environment selection and installation details.
+See the [SDK README](https://github.com/openevent-official/openevent-sdk/blob/fd4dd7062786129d3fa72e95e9dcf10163972ad0/README.md#build-and-test) for environment selection and installation details.
 The SDK's `make e2e` uses the server built above to verify RPC integration and
 end-to-end behavior, including batch object metadata queries.
 

@@ -694,39 +694,36 @@ Result<uint64_t> UnifiedStorage::ScanMessages(const ReadSnapshot& snapshot,
     rocksdb::ReadOptions options;
     options.snapshot = snapshot.snapshot_;
     std::unique_ptr<rocksdb::Iterator> it(db_->NewIterator(options, messages_));
-    it->Seek(NumericKey(kMessagePrefix, from_seq));
 
-    uint64_t scanned = 0;
     uint64_t next_seq = from_seq;
-    for (; it->Valid() && it->key().starts_with(kMessagePrefix); it->Next()) {
-        auto seq = DecodeNumericKey(it->key(), kMessagePrefix, "message");
-        if (!seq.ok()) {
-            return seq.status();
+    for (uint64_t scanned = 0; scanned < max_records && next_seq <= last_seq; ++scanned) {
+        const auto expected_key = NumericKey(kMessagePrefix, next_seq);
+        if (scanned == 0) {
+            it->Seek(expected_key);
+        } else {
+            it->Next();
         }
-        if (seq.value() > last_seq) {
-            break;
-        }
-        if (seq.value() != next_seq) {
+        if (!it->Valid() || it->key() != expected_key) {
+            if (!it->status().ok()) {
+                return RocksToStatus(it->status(), "scan messages");
+            }
             return Status::StorageCorruption("scan messages",
-                          "missing stored message at seq " + std::to_string(next_seq));
-        }
-        if (scanned >= max_records) {
-            break;
+                                             "missing stored message at seq " + std::to_string(next_seq));
         }
 
         const rocksdb::Slice value = it->value();
         EventMessage message;
         if (value.size() > std::numeric_limits<int>::max() ||
             !message.ParseFromArray(value.data(), static_cast<int>(value.size())) ||
-            message.seq() != seq.value()) {
+            message.seq() != next_seq) {
             return Status::StorageCorruption("scan messages", "invalid stored message");
         }
-        if (seq.value() == 0 ? !ValidInitializationMessage(message)
-                             : (message.uuid() == 0 ||
-                                message.channel_id() == 0 ||
-                                (message.principal() == 0 && !ValidChannelSystemMessage(message)) ||
-                                std::find(message.recipients().begin(), message.recipients().end(), 0) !=
-                                    message.recipients().end())) {
+        if (next_seq == 0 ? !ValidInitializationMessage(message)
+                          : (message.uuid() == 0 ||
+                             message.channel_id() == 0 ||
+                             (message.principal() == 0 && !ValidChannelSystemMessage(message)) ||
+                             std::find(message.recipients().begin(), message.recipients().end(), 0) !=
+                                 message.recipients().end())) {
             return Status::StorageCorruption("scan messages", "invalid stored message reserved fields");
         }
         if (message.object_keys_size() > static_cast<int>(kMaxObjectKeys) ||
@@ -743,22 +740,12 @@ Result<uint64_t> UnifiedStorage::ScanMessages(const ReadSnapshot& snapshot,
             return action.status();
         }
         if (action.value() == MessageScanAction::kStopBefore) {
-            return seq.value();
-        }
-        ++scanned;
-        next_seq = seq.value() + 1;
-        if (action.value() == MessageScanAction::kStopAfter) {
             return next_seq;
         }
-    }
-    if (!it->status().ok()) {
-        return RocksToStatus(it->status(), "scan messages");
-    }
-    if (scanned < max_records && next_seq <= last_seq &&
-        (!it->Valid() || !it->key().starts_with(kMessagePrefix) ||
-         DecodeUint64(it->key().ToString().substr(std::strlen(kMessagePrefix))) > last_seq)) {
-        return Status::StorageCorruption("scan messages",
-                      "missing stored message at seq " + std::to_string(next_seq));
+        ++next_seq;
+        if (action.value() == MessageScanAction::kStopAfter) {
+            break;
+        }
     }
     return next_seq;
 }

@@ -52,14 +52,14 @@ limits:
   `/opt/openevent/data`。服务端在打开数据目录前打印所用的绝对路径。
 - 首次部署使用不存在或为空的数据目录。若确认首次初始化未完成，停服后删除该数据目录，再启动服务，由服务端重建目录并重新初始化。
   初始化完成后，重启时继续使用原数据目录。
-- 消息和对象按 [API 保留策略](https://github.com/openevent-official/openevent-sdk/blob/main/docs/API_cn.md#1-基础约定)
+- 消息和对象按 [API 保留策略](https://github.com/openevent-official/openevent-sdk/blob/fd4dd7062786129d3fa72e95e9dcf10163972ad0/docs/API_cn.md#1-基础约定)
   永久保存，部署方负责容量规划与监控。
 
 ### `limits`
 
 - `max_payload_bytes`：无符号整数，默认 `16777216`（16 MiB）
 - 设置 `Publish` 和 `PublishAutoSeq` 发布新消息时的 `payload` 字节上限。使用已提交消息的 UUID
-  重试时，错误优先级见 [API 的消息 UUID 规则](../openevent-sdk/docs/API_cn.md#24-消息-uuid)。
+  重试时，错误优先级见 [API 的消息 UUID 规则](https://github.com/openevent-official/openevent-sdk/blob/fd4dd7062786129d3fa72e95e9dcf10163972ad0/docs/API_cn.md#24-消息-uuid)。
 - 有效范围为 `1..62914560` 字节（60 MiB）；配置非法时拒绝启动。
 
 ## 传输和分页预算
@@ -67,10 +67,11 @@ limits:
 - 业务和管理两个 gRPC 服务收发的单条消息上限均为 `67108864` 字节（64 MiB），不随 `max_payload_bytes` 改变。
 - Fetch 和 ListMessages 以 `17825792` 字节（17 MiB）为每页的大小目标。只计算本页各条 `EventMessage` 序列化后的大小之和，
   不计外层 `messages` 字段的标签、长度前缀和分页字段 `next_seq`、`last_seq`。调整写入限制不会改变这个目标。
-  单条消息大于 17 MiB 时单独返回。页内消息总大小达到或超过 17 MiB 时，本页立即结束，
-  `next_seq` 等于最后一条消息的序号加一。完整响应仍须在 gRPC 的 64 MiB 上限内。
+  如果本页已有消息，再加入下一条要返回的消息会超过 17 MiB，就把这条消息留到下一页，`next_seq` 指向它的序号。
+  单条消息超过 17 MiB 时单独返回。加入一条消息后，若本页总大小达到或超过 17 MiB，本页立即结束，
+  `next_seq` 等于刚加入的消息序号加一。完整响应仍须在 gRPC 的 64 MiB 上限内。
 - 下调 `max_payload_bytes` 后，历史消息仍按
-  [Payload API](https://github.com/openevent-official/openevent-sdk/blob/main/docs/API_cn.md#23-payload) 读取。
+  [Payload API](https://github.com/openevent-official/openevent-sdk/blob/fd4dd7062786129d3fa72e95e9dcf10163972ad0/docs/API_cn.md#23-payload) 读取。
   自定义客户端或代理的传输上限应能容纳这些历史消息响应。
 
 ## 关闭流程
@@ -91,4 +92,4 @@ limits:
 - 必须使用支持排他创建文件（`O_CREAT|O_EXCL`）、文件 `fsync` 和目录 `fsync` 的本地 Linux 文件系统。
 - 备份或恢复前等待服务进程完全退出，全程保持停服，并将整个数据目录作为一个整体处理。
   恢复旧备份后，在恢复业务流量前关闭并重建仍在运行的 Python `OpenEventClient`，丢弃客户端预领的 UUID。
-  游标、重试状态和资源引用按 [API 的数据历史边界](https://github.com/openevent-official/openevent-sdk/blob/main/docs/API_cn.md#12-数据历史与备份恢复) 处理。
+  游标、重试状态和资源引用按 [API 的数据历史边界](https://github.com/openevent-official/openevent-sdk/blob/fd4dd7062786129d3fa72e95e9dcf10163972ad0/docs/API_cn.md#12-数据历史与备份恢复) 处理。

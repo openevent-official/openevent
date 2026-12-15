@@ -21,7 +21,7 @@ CTest 未发现任何测试时会报错。
 `make test-runtime` 先构建当前服务端，再调用 SDK 的 `make test-env` 安装本次 wheel 和测试依赖，
 然后用同一个 Python 运行服务端测试。使用 `make test test-runtime` 时，两套测试共用一次服务端构建。
 服务端测试数据与日志保存在 `build/`。
-环境选择和安装规则见 [SDK README](openevent-sdk/README_cn.md#构建和测试)。
+环境选择和安装规则见 [SDK README](https://github.com/openevent-official/openevent-sdk/blob/fd4dd7062786129d3fa72e95e9dcf10163972ad0/README_cn.md#构建和测试)。
 SDK 的 `make e2e` 使用上面构建的服务端验证客户端能否通过 RPC 完成各项操作，包括批量查询对象元数据。
 
 ## 贡献准则

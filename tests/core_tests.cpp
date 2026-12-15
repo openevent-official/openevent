@@ -586,6 +586,7 @@ void TestMessagePageBoundariesAndCorruption()
           "read the channel initialization message before corrupting its sequence");
     auto mismatched = list_response.messages(0);
     mismatched.set_seq(2);
+    PublishAuto(*core, 100, token, channel_id, "after the gap");
 
     openevent::FetchRequest fetch;
     fetch.set_principal(100);
@@ -597,7 +598,8 @@ void TestMessagePageBoundariesAndCorruption()
     // A malformed next record makes any read past a full page observable.
     core.reset();
     const auto db_path = root / "data" / "db";
-    PutRawRecord(db_path, "messages", "msg/" + openevent::EncodeUint64(1), mismatched.SerializeAsString());
+    const auto channel_event_key = "msg/" + openevent::EncodeUint64(1);
+    PutRawRecord(db_path, "messages", channel_event_key, mismatched.SerializeAsString());
     core = MakeCore(root, 1024, 10000, 1);
     status = core->Fetch(fetch, &fetch_response);
     Check(status.ok() && fetch_response.messages_size() == 1 && fetch_response.messages(0).seq() == 0 &&
@@ -607,21 +609,38 @@ void TestMessagePageBoundariesAndCorruption()
     const size_t first_message_bytes = fetch_response.messages(0).ByteSizeLong();
     core.reset();
     int fatal_calls = 0;
-    core = MakeCore(root, 1024, 10000, first_message_bytes, [&](const openevent::Status&) { ++fatal_calls; });
+    const auto on_fatal = [&](const openevent::Status&) { ++fatal_calls; };
+    const auto expect_fatal_fetch = [&](uint64_t from_seq, const char* failure) {
+        openevent::EventServiceImpl service(std::move(core));
+        fetch.set_from_seq(from_seq);
+        const auto rpc_status = service.Fetch(nullptr, &fetch, &fetch_response);
+        Check(rpc_status.error_code() == grpc::StatusCode::DATA_LOSS && fatal_calls == 1, failure);
+        fatal_calls = 0;
+    };
+    core = MakeCore(root, 1024, 10000, first_message_bytes, on_fatal);
     list.set_from_seq(0);
     list.set_limit(10);
     status = core->ListMessages(list, &list_response);
     Check(status.ok() && list_response.messages_size() == 1 && list_response.messages(0).seq() == 0 &&
               list_response.next_seq() == 1,
           "ListMessages must stop before the next record when the byte budget is exactly full");
-    {
-        openevent::EventServiceImpl service(std::move(core));
-        fetch.set_from_seq(list_response.next_seq());
-        fetch.add_channels(channel_id);
-        const auto rpc_status = service.Fetch(nullptr, &fetch, &fetch_response);
-        Check(rpc_status.error_code() == grpc::StatusCode::DATA_LOSS && fatal_calls == 1,
-              "a stored message sequence differing from its key must trigger fatal DATA_LOSS");
-    }
+    fetch.add_channels(channel_id);
+    expect_fatal_fetch(list_response.next_seq(), "a stored sequence differing from its key must be fatal");
+
+    PutRawRecord(db_path, "messages", channel_event_key, "", true);
+    core = MakeCore(root, 1024, 1, 0, on_fatal);
+    fetch.set_from_seq(0);
+    status = core->Fetch(fetch, &fetch_response);
+    Check(status.ok() && fetch_response.messages().empty() && fetch_response.next_seq() == 1 &&
+              fetch_response.last_seq() == 2,
+          "filtering seq 0 must exhaust the scan budget before reading the missing record");
+    expect_fatal_fetch(fetch_response.next_seq(), "Fetch must detect a missing record at the page start");
+
+    core = MakeCore(root, 1024, 10000, 0, on_fatal);
+    expect_fatal_fetch(0, "Fetch must detect a gap after a filtered record");
+    PutRawRecord(db_path, "messages", "msg/" + openevent::EncodeUint64(2), "", true);
+    core = MakeCore(root, 1024, 10000, 0, on_fatal);
+    expect_fatal_fetch(2, "Fetch must detect a missing last committed record");
     std::filesystem::remove_all(root);
 }
 

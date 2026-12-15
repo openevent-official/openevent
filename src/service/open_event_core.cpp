@@ -557,11 +557,9 @@ Status OpenEventCore::BuildPublishBatch(const ReadSnapshot& snapshot,
     }
     const IndexedObjectKeys indexed(object_keys);
     const auto objects = storage_->GetCommittedObjects(snapshot, indexed.ids);
-    // Publish checks all referenced records for storage errors before authorizing tokens.
-    for (const auto& object : objects) {
-        if (!object.ok()) {
-            return HandleRpcStatus(object.status());
-        }
+    const Status read_error = UnifiedStorage::MostSevereReadError(objects);
+    if (!read_error.ok()) {
+        return HandleRpcStatus(read_error);
     }
     for (int i = 0; i < object_keys.size(); ++i) {
         const auto& object = objects[indexed.positions[i]].value();
@@ -1121,6 +1119,7 @@ Status OpenEventCore::FetchVisible(const ReadSnapshot& snapshot,
         return Status::Ok();
     }
 
+    const auto& channel_ids = requested_channels.value();
     std::unordered_map<uint64_t, bool> readable_channels;
     size_t response_bytes = 0;
     auto next_seq = storage_->ScanMessages(
@@ -1129,11 +1128,13 @@ Status OpenEventCore::FetchVisible(const ReadSnapshot& snapshot,
         max_seq,
         max_scan_records_,
         [&](EventMessage&& message) -> Result<MessageScanAction> {
-            if (!requested_channels.value().empty()) {
-                if (!requested_channels.value().contains(message.channel_id())) {
-                    return MessageScanAction::kContinue;
-                }
-            } else {
+            if (!channel_ids.empty() && !channel_ids.contains(message.channel_id())) {
+                return MessageScanAction::kContinue;
+            }
+            if (only_my_recipient && !HasRecipient(message, principal)) {
+                return MessageScanAction::kContinue;
+            }
+            if (channel_ids.empty()) {
                 auto readable = readable_channels.find(message.channel_id());
                 if (readable == readable_channels.end()) {
                     auto channel_result = LoadChannel(snapshot, message.channel_id());
@@ -1150,9 +1151,6 @@ Status OpenEventCore::FetchVisible(const ReadSnapshot& snapshot,
                 if (!readable->second) {
                     return MessageScanAction::kContinue;
                 }
-            }
-            if (only_my_recipient && !HasRecipient(message, principal)) {
-                return MessageScanAction::kContinue;
             }
             return AppendPageMessage(std::move(message), response->mutable_messages(), limit,
                                      response_soft_limit_bytes_, response_bytes);
